@@ -772,7 +772,15 @@ function ScheduleTab({ schedule, isLeader, weekDays, weekAnchor, weekParity, set
         setBusy(false);
         return;
       }
-      const { error } = await supabase.from('schedule').insert(rows);
+      const cleanRows = rows.map(r => ({
+  day_idx: r.day_idx,
+  time: r.time,
+  subject: r.subject,
+  room: r.room || null,
+  teacher: r.teacher || null,
+  parity: r.parity,
+}));
+const { error } = await supabase.from('schedule').insert(cleanRows);
       if (error) throw error;
       showToast(`Импортировано пар: ${rows.length}`, 'success');
       setShowImport(false);
