@@ -1,0 +1,1587 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="theme-color" content="#2563eb" />
+<title>Кабинет старосты • Группа Ф517</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+<style>
+  html, body { background: #f8fafc; -webkit-tap-highlight-color: transparent; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+  .card { background: #fff; border-radius: 0.75rem; box-shadow: 0 1px 2px rgba(0,0,0,0.05), 0 4px 12px rgba(0,0,0,0.06); }
+  .btn-primary { background: #2563eb; color: #fff; }
+  .btn-primary:active { background: #1d4ed8; }
+  .fade-in { animation: fadeIn .18s ease-out; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+  .modal-bg { background: rgba(15,23,42,0.45); }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const SUPABASE_URL = 'https://lhuimlgsrnzykrrjdiox.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_T300vv7eDO66qkMMorvW5g_3Fh5zTf6';
+const LEADER_PIN = '1906';
+
+const { useState, useEffect, useMemo, useRef, useCallback } = React;
+
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+/* ============================ УТИЛИТЫ ============================ */
+
+const DAY_NAMES = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница'];
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+function toDateStr(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function fmtRu(dateStr) {
+  if (!dateStr) return '';
+  const [y, m, d] = dateStr.split('-');
+  return `${d}.${m}.${y}`;
+}
+
+function parseDateStr(s) {
+  if (!s) return null;
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function startOfWeekMonday(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const wd = d.getDay();
+  const diff = (wd === 0 ? -6 : 1 - wd);
+  d.setDate(d.getDate() + diff);
+  return d;
+}
+
+function addDays(d, n) {
+  const r = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  r.setDate(r.getDate() + n);
+  return r;
+}
+
+function isoWeekNumber(date) {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+}
+
+function isEvenWeek(mondayDate) {
+  return isoWeekNumber(mondayDate) % 2 === 0;
+}
+
+function weekKeyOf(date) {
+  return toDateStr(startOfWeekMonday(date));
+}
+
+function parseTimeToMinutes(t) {
+  if (!t) return 9999;
+  const m = String(t).match(/(\d{1,2})[:.\-]?(\d{2})/);
+  if (!m) return 9999;
+  return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+}
+
+function safeArray(x) {
+  if (Array.isArray(x)) return x;
+  if (x === null || x === undefined) return [];
+  return [x];
+}
+
+/* ============================ ГЛОБАЛЬНЫЕ КОНСТАНТЫ UI ============================ */
+
+const TABS = [
+  { key: 'schedule', label: 'Расписание', icon: '📅' },
+  { key: 'attendance', label: 'Табель посещаемости', icon: '🗂️' },
+  { key: 'homework', label: 'Домашнее задание', icon: '📚' },
+  { key: 'students', label: 'Список группы', icon: '👥' },
+];
+
+/* ============================ ОБЩИЕ КОМПОНЕНТЫ ============================ */
+
+function Modal({ open, onClose, title, children, wide }) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center modal-bg p-0 sm:p-4" onClick={onClose}>
+      <div
+        className={`bg-white w-full ${wide ? 'sm:max-w-3xl' : 'sm:max-w-lg'} rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92vh] overflow-y-auto fade-in`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sticky top-0 bg-white px-5 py-4 border-b border-slate-100 flex items-center justify-between rounded-t-2xl">
+          <h3 className="text-lg font-semibold text-slate-800">{title}</h3>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-700 text-2xl leading-none px-2">×</button>
+        </div>
+        <div className="p-5">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, children, hint }) {
+  return (
+    <label className="block mb-3">
+      <span className="block text-sm font-medium text-slate-600 mb-1">{label}</span>
+      {children}
+      {hint && <span className="block text-xs text-slate-400 mt-1">{hint}</span>}
+    </label>
+  );
+}
+
+const inputCls = 'w-full rounded-lg border border-slate-200 px-3 py-2 text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 bg-white';
+
+function Toast({ toast }) {
+  if (!toast) return null;
+  const colors = {
+    success: 'bg-emerald-600',
+    error: 'bg-rose-600',
+    info: 'bg-slate-800',
+  };
+  return (
+    <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] fade-in">
+      <div className={`${colors[toast.type] || colors.info} text-white px-4 py-2.5 rounded-xl shadow-lg text-sm max-w-[90vw]`}>
+        {toast.text}
+      </div>
+    </div>
+  );
+}
+
+function Spinner({ label }) {
+  return (
+    <div className="flex items-center justify-center py-10 gap-3 text-slate-500">
+      <div className="w-5 h-5 border-2 border-slate-300 border-t-blue-600 rounded-full animate-spin" />
+      <span className="text-sm">{label || 'Загрузка…'}</span>
+    </div>
+  );
+}
+
+/* ============================ ПАРСЕР РАСПИСАНИЯ ============================ */
+
+function parseScheduleText(raw, targetWeekParity) {
+  const result = [];
+  if (!raw) return result;
+  const lines = raw.split(/\r?\n/).map((l) => l.replace(/\u00a0/g, ' ').trim()).filter(Boolean);
+
+  const dayMatchers = [
+    { idx: 0, re: /^(понедельник|пн)\b/i },
+    { idx: 1, re: /^(вторник|вт)\b/i },
+    { idx: 2, re: /^(среда|ср)\b/i },
+    { idx: 3, re: /^(четверг|чт)\b/i },
+    { idx: 4, re: /^(пятница|пт)\b/i },
+  ];
+
+  function detectDay(line) {
+    for (const dm of dayMatchers) {
+      if (dm.re.test(line)) return dm.idx;
+    }
+    return -1;
+  }
+
+  let currentDay = null;
+  const buffers = {};
+
+  for (const line of lines) {
+    const d = detectDay(line);
+    if (d !== -1) {
+      currentDay = d;
+      const rest = line.replace(dayMatchers[d].re, '').replace(/^[\s:.\-–—]+/, '').trim();
+      if (!buffers[currentDay]) buffers[currentDay] = [];
+      if (rest && rest.length > 2) buffers[currentDay].push(rest);
+    } else if (currentDay !== null) {
+      if (/^(перерыв|обед)/i.test(line)) continue;
+      buffers[currentDay].push(line);
+    }
+  }
+
+  const timeRe = /(\d{1,2}[:.]\d{2})\s*[-–—]?\s*(\d{1,2}[:.]\d{2})?/;
+  const roomRe = /(?:ауд\.?|каб\.?|аудитория|к\.?|№)\s*([0-9A-Za-zА-Яа-я\-/]+)/i;
+  const roomRe2 = /\b([0-9]{1,4}[А-Яа-я]?)\b(?=\s*$)/;
+
+  for (const dayKey of Object.keys(buffers)) {
+    let lessonIdx = 0;
+    for (const rawLine of buffers[dayKey]) {
+      const line = rawLine.replace(/^\d+\s*[).:\-]?\s*/, '').trim();
+      if (!line) continue;
+
+      let time = '';
+      let subject = line;
+      let room = '';
+
+      const timeMatch = line.match(timeRe);
+      if (timeMatch) {
+        time = timeMatch[0].replace(/\./g, ':').replace(/\s+/g, '');
+        subject = line.replace(timeMatch[0], '').trim();
+      } else {
+        lessonIdx += 1;
+      }
+
+      const roomMatch = subject.match(roomRe) || subject.match(roomRe2);
+      if (roomMatch) {
+        room = roomMatch[1];
+        subject = subject.replace(roomMatch[0], '').trim();
+      }
+
+      subject = subject.replace(/^[\s\-–—:.,;]+|[\s\-–—:.,;]+$/g, '');
+      if (!subject && !time) continue;
+      if (subject.length < 2) continue;
+
+      if (!time) {
+        time = `Пара ${lessonIdx > 0 ? lessonIdx : 1}`;
+      }
+
+      result.push({
+        day_idx: Number(dayKey),
+        time,
+        subject,
+        room,
+        parity: targetWeekParity,
+      });
+    }
+  }
+
+  return result;
+}
+
+/* ============================ ГЛАВНЫЙ КОМПОНЕНТ ============================ */
+
+function App() {
+  const [students, setStudents] = useState([]);
+  const [schedule, setSchedule] = useState([]);
+  const [attendance, setAttendance] = useState([]);
+  const [homework, setHomework] = useState([]);
+
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState(null);
+  const toastTimer = useRef(null);
+
+  const [studentId, setStudentId] = useState(() => localStorage.getItem('saved_student_id') || null);
+  const [isLeader, setIsLeader] = useState(() => sessionStorage.getItem('leader_pin_ok') === LEADER_PIN);
+
+  const [showWelcome, setShowWelcome] = useState(false);
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [showInviteModal, setShowInviteModal] = useState(false);
+
+  const [activeTab, setActiveTab] = useState('schedule');
+
+  const [weekAnchor, setWeekAnchor] = useState(() => startOfWeekMonday(new Date()));
+
+  const showToast = useCallback((text, type) => {
+    setToast({ text, type: type || 'info' });
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [stRes, scRes, atRes, hwRes] = await Promise.all([
+        supabase.from('students').select('*').order('name', { ascending: true }),
+        supabase.from('schedule').select('*').order('day_idx', { ascending: true }).order('time', { ascending: true }),
+        supabase.from('attendance').select('*').order('date_str', { ascending: false }),
+        supabase.from('homework').select('*').order('date_str', { ascending: false }),
+      ]);
+      if (stRes.error) throw stRes.error;
+      if (scRes.error) throw scRes.error;
+      if (atRes.error) throw atRes.error;
+      if (hwRes.error) throw hwRes.error;
+      setStudents(stRes.data || []);
+      setSchedule(scRes.data || []);
+      setAttendance(atRes.data || []);
+      setHomework(hwRes.data || []);
+    } catch (e) {
+      showToast('Ошибка загрузки данных: ' + (e.message || e), 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const invite = urlParams.get('invite');
+    if (!localStorage.getItem('saved_student_id')) {
+      setShowWelcome(true);
+    } else if (invite === '1' && !studentId) {
+      setShowWelcome(true);
+    }
+  }, [studentId]);
+
+  useEffect(() => {
+    if (!studentId) return;
+    const exists = students.some((s) => s.id === studentId);
+    if (!loading && students.length > 0 && !exists) {
+      localStorage.removeItem('saved_student_id');
+      setStudentId(null);
+      setShowWelcome(true);
+    }
+  }, [students, studentId, loading]);
+
+  useEffect(() => {
+    const channel = supabase
+      .channel('realtime-all')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, () => { loadAll(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule' }, () => { loadAll(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, () => { loadAll(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'homework' }, () => { loadAll(); })
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [loadAll]);
+
+  const currentStudent = useMemo(
+    () => students.find((s) => s.id === studentId) || null,
+    [students, studentId]
+  );
+
+  const handleSetStudent = useCallback((id) => {
+    if (id) {
+      localStorage.setItem('saved_student_id', id);
+      setStudentId(id);
+    } else {
+      localStorage.removeItem('saved_student_id');
+      setStudentId(null);
+    }
+  }, []);
+
+  const handleLeaderLogin = useCallback((pin) => {
+    if (String(pin) === String(LEADER_PIN)) {
+      sessionStorage.setItem('leader_pin_ok', LEADER_PIN);
+      setIsLeader(true);
+      setShowPinModal(false);
+      showToast('Вы вошли как староста', 'success');
+    } else {
+      showToast('Неверный ПИН-код', 'error');
+    }
+  }, [showToast]);
+
+  const handleLeaderLogout = useCallback(() => {
+    sessionStorage.removeItem('leader_pin_ok');
+    setIsLeader(false);
+    showToast('Вы вышли из режима старосты', 'info');
+  }, [showToast]);
+
+  const handleUnbindSelf = useCallback(() => {
+    localStorage.removeItem('saved_student_id');
+    setStudentId(null);
+    showToast('Привязка к студенту сброшена', 'info');
+  }, [showToast]);
+
+  const weekDays = useMemo(() => {
+    return DAY_NAMES.map((name, idx) => {
+      const d = addDays(weekAnchor, idx);
+      return { name, idx, date: d, dateStr: toDateStr(d) };
+    });
+  }, [weekAnchor]);
+
+  const weekParity = useMemo(() => (isEvenWeek(weekAnchor) ? 'even' : 'odd'), [weekAnchor]);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <Spinner label="Подключение к базе данных…" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 pb-24">
+      <Header
+        currentStudent={currentStudent}
+        isLeader={isLeader}
+        onLeaderClick={() => (isLeader ? handleLeaderLogout() : setShowPinModal(true))}
+        onUnbindSelf={handleUnbindSelf}
+      />
+
+      <div className="max-w-3xl mx-auto px-3 sm:px-4 pt-4">
+        <nav className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
+          {TABS.map((t) => (
+            <button
+              key={t.key}
+              onClick={() => setActiveTab(t.key)}
+              className={`rounded-xl px-3 py-3 text-sm font-medium flex items-center justify-center gap-2 transition ${
+                activeTab === t.key
+                  ? 'bg-blue-600 text-white shadow-md'
+                  : 'bg-white text-slate-600 card hover:bg-slate-50'
+              }`}
+            >
+              <span className="text-lg">{t.icon}</span>
+              <span className="leading-tight">{t.label}</span>
+            </button>
+          ))}
+        </nav>
+
+        {activeTab === 'schedule' && (
+          <ScheduleTab
+            schedule={schedule}
+            isLeader={isLeader}
+            weekDays={weekDays}
+            weekAnchor={weekAnchor}
+            weekParity={weekParity}
+            setWeekAnchor={setWeekAnchor}
+            reload={loadAll}
+            showToast={showToast}
+          />
+        )}
+
+        {activeTab === 'attendance' && (
+          <AttendanceTab
+            students={students}
+            attendance={attendance}
+            currentStudent={currentStudent}
+            isLeader={isLeader}
+            reload={loadAll}
+            showToast={showToast}
+          />
+        )}
+
+        {activeTab === 'homework' && (
+          <HomeworkTab
+            homework={homework}
+            isLeader={isLeader}
+            currentStudent={currentStudent}
+            weekDays={weekDays}
+            weekAnchor={weekAnchor}
+            weekParity={weekParity}
+            setWeekAnchor={setWeekAnchor}
+            reload={loadAll}
+            showToast={showToast}
+          />
+        )}
+
+        {activeTab === 'students' && (
+          <StudentsTab
+            students={students}
+            isLeader={isLeader}
+            currentStudent={currentStudent}
+            reload={loadAll}
+            showToast={showToast}
+          />
+        )}
+      </div>
+
+      <WelcomeModal
+        open={showWelcome}
+        students={students}
+        onDone={(id) => {
+          handleSetStudent(id);
+          setShowWelcome(false);
+          showToast('Добро пожаловать в группу Ф517!', 'success');
+        }}
+        showToast={showToast}
+        reload={loadAll}
+      />
+
+      <PinModal
+        open={showPinModal}
+        onClose={() => setShowPinModal(false)}
+        onSubmit={handleLeaderLogin}
+      />
+
+      <Toast toast={toast} />
+    </div>
+  );
+}
+
+/* ============================ ШАПКА ============================ */
+
+function Header({ currentStudent, isLeader, onLeaderClick, onUnbindSelf }) {
+  return (
+    <header className="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
+      <div className="max-w-3xl mx-auto px-3 sm:px-4 py-3 flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-sm sm:text-base font-bold text-slate-800 truncate">
+            Кабинет старосты • Ф517
+          </div>
+          <div className="flex items-center gap-1.5 mt-0.5">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse inline-block" />
+            <span className="text-[11px] text-emerald-600 font-medium">Синхронизация в реальном времени</span>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {currentStudent ? (
+            <div className="hidden sm:flex flex-col items-end mr-1">
+              <span className="text-xs text-slate-400">Вы вошли как</span>
+              <span className="text-sm font-medium text-slate-800 max-w-[140px] truncate">{currentStudent.name}</span>
+            </div>
+          ) : null}
+          <button
+            onClick={onLeaderClick}
+            className={`text-xs sm:text-sm rounded-lg px-3 py-2 font-medium transition ${
+              isLeader ? 'bg-emerald-600 text-white' : 'bg-blue-600 text-white'
+            }`}
+          >
+            {isLeader ? 'Староста (Выйти)' : 'Войти как староста'}
+          </button>
+        </div>
+      </div>
+      {currentStudent && (
+        <div className="sm:hidden max-w-3xl mx-auto px-3 pb-2 flex items-center justify-between">
+          <span className="text-xs text-slate-500 truncate">Вы: <span className="font-medium text-slate-700">{currentStudent.name}</span></span>
+          <button onClick={onUnbindSelf} className="text-[11px] text-slate-400 underline">Сбросить</button>
+        </div>
+      )}
+    </header>
+  );
+}
+
+/* ============================ МОДАЛКА ПРИВЕТСТВИЯ ============================ */
+
+function WelcomeModal({ open, students, onDone, showToast, reload }) {
+  const [name, setName] = useState('');
+  const [contact, setContact] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) { setName(''); setContact(''); }
+  }, [open]);
+
+  async function submit() {
+    const trimmed = name.trim();
+    if (trimmed.length < 3) {
+      showToast('Введите ФИО (минимум 3 символа)', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const found = students.find(
+        (s) => s.name.trim().toLowerCase() === trimmed.toLowerCase()
+      );
+      if (found) {
+        onDone(found.id);
+        setBusy(false);
+        return;
+      }
+      const { data, error } = await supabase
+        .from('students')
+        .insert([{ name: trimmed, role: 'student', contact: contact.trim() || null }])
+        .select()
+        .single();
+      if (error) throw error;
+      await reload();
+      onDone(data.id);
+    } catch (e) {
+      showToast('Не удалось сохранить: ' + (e.message || e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open={open} onClose={() => {}} title="">
+      <div className="text-center pt-1">
+        <div className="mx-auto w-16 h-16 rounded-2xl bg-blue-50 flex items-center justify-center text-4xl mb-3">🎓</div>
+        <h2 className="text-xl font-bold text-slate-800">Добро пожаловать в группу Ф517</h2>
+        <p className="text-sm text-slate-500 mt-1 mb-4">Представьтесь, чтобы староста знал, кто вы. Это можно сделать один раз.</p>
+      </div>
+      <Field label="ФИО">
+        <input
+          className={inputCls}
+          placeholder="Иванов Иван Иванович"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          autoFocus
+        />
+      </Field>
+      <Field label="Контакт (телефон / Telegram)" hint="Необязательно">
+        <input
+          className={inputCls}
+          placeholder="+7 900 000-00-00"
+          value={contact}
+          onChange={(e) => setContact(e.target.value)}
+        />
+      </Field>
+      <button
+        onClick={submit}
+        disabled={busy}
+        className="w-full mt-2 btn-primary rounded-lg py-2.5 font-medium disabled:opacity-50"
+      >
+        {busy ? 'Сохраняем…' : 'Продолжить'}
+      </button>
+    </Modal>
+  );
+}
+
+/* ============================ МОДАЛКА ПИН-КОДА ============================ */
+
+function PinModal({ open, onClose, onSubmit }) {
+  const [pin, setPin] = useState('');
+  useEffect(() => { if (open) setPin(''); }, [open]);
+  return (
+    <Modal open={open} onClose={onClose} title="Вход для старосты">
+      <p className="text-sm text-slate-500 mb-3">Введите ПИН-код старосты группы.</p>
+      <input
+        className={inputCls + ' text-center tracking-[0.4em] text-xl'}
+        type="password"
+        inputMode="numeric"
+        maxLength={8}
+        value={pin}
+        onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+        placeholder="••••"
+        autoFocus
+        onKeyDown={(e) => { if (e.key === 'Enter') onSubmit(pin); }}
+      />
+      <div className="grid grid-cols-2 gap-2 mt-4">
+        <button onClick={onClose} className="rounded-lg py-2.5 font-medium bg-slate-100 text-slate-700">Отмена</button>
+        <button onClick={() => onSubmit(pin)} className="btn-primary rounded-lg py-2.5 font-medium">Войти</button>
+      </div>
+    </Modal>
+  );
+}
+
+/* ============================ ТАБ: РАСПИСАНИЕ ============================ */
+
+function WeekNavigator({ weekAnchor, weekParity, setWeekAnchor }) {
+  const startStr = fmtRu(toDateStr(weekAnchor));
+  const endStr = fmtRu(toDateStr(addDays(weekAnchor, 4)));
+  return (
+    <div className="card p-3 mb-4 flex items-center justify-between gap-2">
+      <button
+        onClick={() => setWeekAnchor(addDays(weekAnchor, -7))}
+        className="w-9 h-9 rounded-lg bg-slate-100 text-slate-600 text-lg font-bold flex items-center justify-center active:bg-slate-200"
+      >‹</button>
+      <div className="text-center">
+        <div className="text-sm font-semibold text-slate-800">{startStr} — {endStr}</div>
+        <div className={`inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+          weekParity === 'even' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'
+        }`}>
+          {weekParity === 'even' ? 'Чётная неделя' : 'Нечётная неделя'}
+        </div>
+      </div>
+      <button
+        onClick={() => setWeekAnchor(addDays(weekAnchor, 7))}
+        className="w-9 h-9 rounded-lg bg-slate-100 text-slate-600 text-lg font-bold flex items-center justify-center active:bg-slate-200"
+      >›</button>
+    </div>
+  );
+}
+
+function ScheduleTab({ schedule, isLeader, weekDays, weekAnchor, weekParity, setWeekAnchor, reload, showToast }) {
+  const [showImport, setShowImport] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
+  const [addForm, setAddForm] = useState({ day_idx: 0, time: '', subject: '', room: '' });
+  const [busy, setBusy] = useState(false);
+
+  const [importParity, setImportParity] = useState('both');
+  const [importText, setImportText] = useState('');
+
+  const byDay = useMemo(() => {
+    const map = { 0: [], 1: [], 2: [], 3: [], 4: [] };
+    for (const item of schedule) {
+      if (item.parity === 'both' || item.parity === weekParity) {
+        if (map[item.day_idx]) map[item.day_idx].push(item);
+      }
+    }
+    for (const k of Object.keys(map)) {
+      map[k].sort((a, b) => parseTimeToMinutes(a.time) - parseTimeToMinutes(b.time));
+    }
+    return map;
+  }, [schedule, weekParity]);
+
+  async function doImport() {
+    if (!importText.trim()) { showToast('Вставьте текст расписания', 'error'); return; }
+    setBusy(true);
+    try {
+      let rows = [];
+      if (importParity === 'both') {
+        const r1 = parseScheduleText(importText, 'odd');
+        const r2 = parseScheduleText(importText, 'even');
+        rows = [...r1, ...r2];
+      } else {
+        rows = parseScheduleText(importText, importParity);
+      }
+      if (rows.length === 0) {
+        showToast('Не удалось распознать пары в тексте', 'error');
+        setBusy(false);
+        return;
+      }
+      const { error } = await supabase.from('schedule').insert(rows);
+      if (error) throw error;
+      showToast(`Импортировано пар: ${rows.length}`, 'success');
+      setShowImport(false);
+      setImportText('');
+      await reload();
+    } catch (e) {
+      showToast('Ошибка импорта: ' + (e.message || e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addManual() {
+    if (!addForm.subject.trim() || !addForm.time.trim()) {
+      showToast('Заполните время и предмет', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.from('schedule').insert([{
+        day_idx: Number(addForm.day_idx),
+        time: addForm.time.trim(),
+        subject: addForm.subject.trim(),
+        room: addForm.room.trim(),
+        parity: 'both',
+      }]);
+      if (error) throw error;
+      showToast('Пара добавлена', 'success');
+      setAddForm({ day_idx: 0, time: '', subject: '', room: '' });
+      setShowAdd(false);
+      await reload();
+    } catch (e) {
+      showToast('Ошибка: ' + (e.message || e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeItem(id) {
+    if (!window.confirm('Удалить эту пару из расписания?')) return;
+    try {
+      const { error } = await supabase.from('schedule').delete().eq('id', id);
+      if (error) throw error;
+      showToast('Пара удалена', 'info');
+      await reload();
+    } catch (e) {
+      showToast('Ошибка: ' + (e.message || e), 'error');
+    }
+  }
+
+  return (
+    <div>
+      <WeekNavigator weekAnchor={weekAnchor} weekParity={weekParity} setWeekAnchor={setWeekAnchor} />
+
+      {isLeader && (
+        <div className="grid grid-cols-2 gap-2 mb-4">
+          <button onClick={() => setShowImport(true)} className="card py-3 text-sm font-medium text-blue-700 flex items-center justify-center gap-1.5">
+            ⚡ Быстрый импорт
+          </button>
+          <button onClick={() => setShowAdd(true)} className="card py-3 text-sm font-medium text-slate-700 flex items-center justify-center gap-1.5">
+            + Добавить пару
+          </button>
+        </div>
+      )}
+
+      <div className="space-y-3">
+        {weekDays.map((wd) => {
+          const lessons = byDay[wd.idx] || [];
+          const isToday = toDateStr(new Date()) === wd.dateStr;
+          return (
+            <div key={wd.idx} className={`card p-3 ${isToday ? 'ring-2 ring-blue-200' : ''}`}>
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-800">{wd.name}</span>
+                  {isToday && <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full font-semibold">сегодня</span>}
+                </div>
+                <span className="text-xs text-slate-400">{fmtRu(wd.dateStr)}</span>
+              </div>
+              {lessons.length === 0 ? (
+                <div className="text-sm text-slate-400 py-2">Пар нет</div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {lessons.map((l) => (
+                    <div key={l.id} className="py-2 flex items-start gap-3">
+                      <div className="text-xs font-mono font-semibold text-blue-700 bg-blue-50 rounded-md px-2 py-1 shrink-0 min-w-[62px] text-center">
+                        {l.time || '—'}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-medium text-slate-800 break-words">{l.subject}</div>
+                        <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap gap-x-2">
+                                                    {l.room ? <span>ауд. {l.room}</span> : null}
+                          <span className="text-slate-400">
+                            {l.parity === 'even' ? 'чётная' : l.parity === 'odd' ? 'нечётная' : 'каждую неделю'}
+                          </span>
+                        </div>
+                      </div>
+                      {isLeader && (
+                        <button
+                          onClick={() => removeItem(l.id)}
+                          className="text-slate-300 hover:text-rose-600 text-lg leading-none px-1 shrink-0"
+                          title="Удалить пару"
+                        >×</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <Modal open={showImport} onClose={() => setShowImport(false)} title="⚡ Быстрый импорт расписания" wide>
+        <Field label="Для какой недели импортировать?">
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { key: 'odd', label: 'Нечётная' },
+              { key: 'even', label: 'Чётная' },
+              { key: 'both', label: 'Обе недели' },
+            ].map((opt) => (
+              <button
+                key={opt.key}
+                onClick={() => setImportParity(opt.key)}
+                className={`rounded-lg py-2 text-sm font-medium border ${
+                  importParity === opt.key
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white text-slate-600 border-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <Field
+          label="Вставьте текст расписания"
+          hint="Понедельник / Вторник … — парсер сам найдёт дни, время, предмет и аудиторию. Формат строки: «09:00-10:30 Математика ауд. 312»."
+        >
+          <textarea
+            className={inputCls + ' h-56 font-mono text-xs'}
+            placeholder={`Понедельник\n09:00-10:30 Высшая математика ауд. 312\n10:40-12:10 Физика 214\n\nВторник\n09:00-10:30 История`}
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+          />
+        </Field>
+        <div className="grid grid-cols-2 gap-2 mt-2">
+          <button onClick={() => setShowImport(false)} className="rounded-lg py-2.5 font-medium bg-slate-100 text-slate-700">Отмена</button>
+          <button onClick={doImport} disabled={busy} className="btn-primary rounded-lg py-2.5 font-medium disabled:opacity-50">
+            {busy ? 'Импортируем…' : 'Импортировать'}
+          </button>
+        </div>
+      </Modal>
+
+      <Modal open={showAdd} onClose={() => setShowAdd(false)} title="Добавить пару вручную">
+        <Field label="День недели">
+          <select
+            className={inputCls}
+            value={addForm.day_idx}
+            onChange={(e) => setAddForm({ ...addForm, day_idx: Number(e.target.value) })}
+          >
+            {DAY_NAMES.map((name, idx) => (
+              <option key={idx} value={idx}>{name}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Время">
+          <input
+            className={inputCls}
+            placeholder="09:00-10:30"
+            value={addForm.time}
+            onChange={(e) => setAddForm({ ...addForm, time: e.target.value })}
+          />
+        </Field>
+        <Field label="Предмет">
+          <input
+            className={inputCls}
+            placeholder="Высшая математика"
+            value={addForm.subject}
+            onChange={(e) => setAddForm({ ...addForm, subject: e.target.value })}
+          />
+        </Field>
+        <Field label="Аудитория" hint="Необязательно">
+          <input
+            className={inputCls}
+            placeholder="312"
+            value={addForm.room}
+            onChange={(e) => setAddForm({ ...addForm, room: e.target.value })}
+          />
+        </Field>
+        <div className="grid grid-cols-2 gap-2 mt-2">
+          <button onClick={() => setShowAdd(false)} className="rounded-lg py-2.5 font-medium bg-slate-100 text-slate-700">Отмена</button>
+          <button onClick={addManual} disabled={busy} className="btn-primary rounded-lg py-2.5 font-medium disabled:opacity-50">
+            {busy ? 'Сохраняем…' : 'Добавить'}
+          </button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+/* ============================ ТАБ: ТАБЕЛЬ ПОСЕЩАЕМОСТИ ============================ */
+
+function todayParts() {
+  const d = new Date();
+  return { day: d.getDate(), month: d.getMonth() + 1, year: d.getFullYear() };
+}
+
+function buildDateStr(day, month, year) {
+  return `${year}-${pad2(month)}-${pad2(day)}`;
+}
+
+function AttendanceTab({ students, attendance, currentStudent, isLeader, reload, showToast }) {
+  const now = todayParts();
+  const [day, setDay] = useState(now.day);
+  const [month, setMonth] = useState(now.month);
+  const [year, setYear] = useState(now.year);
+  const [showModal, setShowModal] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const [form, setForm] = useState({
+    student_id: '',
+    lessons: [],
+    reason: '',
+    comment: '',
+    allDay: false,
+  });
+
+  const dateStr = useMemo(() => buildDateStr(day, month, year), [day, month, year]);
+
+  const dayRecords = useMemo(
+    () => attendance.filter((a) => a.date_str === dateStr),
+    [attendance, dateStr]
+  );
+
+  const dayNamesRu = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+  const dateObj = parseDateStr(dateStr);
+  const weekdayLabel = dateObj ? dayNamesRu[dateObj.getDay()] : '';
+
+  const sortedStudents = useMemo(
+    () => [...students].sort((a, b) => a.name.localeCompare(b.name, 'ru')),
+    [students]
+  );
+
+  function resetForm() {
+    setEditingId(null);
+    setForm({
+      student_id: currentStudent ? currentStudent.id : '',
+      lessons: [],
+      reason: '',
+      comment: '',
+      allDay: false,
+    });
+  }
+
+  function openAdd() {
+    if (!isLeader && !currentStudent) {
+      showToast('Сначала представьтесь в группе', 'error');
+      return;
+    }
+    resetForm();
+    setShowModal(true);
+  }
+
+  function openEdit(rec) {
+    setEditingId(rec.id);
+    setForm({
+      student_id: rec.student_id,
+      lessons: safeArray(rec.lessons).map(String),
+      reason: rec.reason || '',
+      comment: rec.comment || '',
+      allDay: safeArray(rec.lessons).length === 0,
+    });
+    setShowModal(true);
+  }
+
+  function toggleLesson(n) {
+    const key = String(n);
+    setForm((f) => {
+      const has = f.lessons.includes(key);
+      const next = has ? f.lessons.filter((x) => x !== key) : [...f.lessons, key];
+      return { ...f, lessons: next, allDay: false };
+    });
+  }
+
+  function toggleAllDay() {
+    setForm((f) => ({ ...f, allDay: !f.allDay, lessons: [] }));
+  }
+
+  async function saveRecord() {
+    if (!form.student_id) {
+      showToast('Выберите студента', 'error');
+      return;
+    }
+    if (!form.allDay && form.lessons.length === 0) {
+      showToast('Выберите пары или «Весь день»', 'error');
+      return;
+    }
+    if (!isLeader && currentStudent && form.student_id !== currentStudent.id) {
+      showToast('Вы можете отмечать только себя', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = {
+        student_id: form.student_id,
+        date_str: dateStr,
+        lessons: form.allDay ? [] : form.lessons.map(Number).sort((a, b) => a - b),
+        reason: form.reason.trim() || null,
+        comment: form.comment.trim() || null,
+      };
+      if (editingId) {
+        const { error } = await supabase.from('attendance').update(payload).eq('id', editingId);
+        if (error) throw error;
+        showToast('Отметка обновлена', 'success');
+      } else {
+        const dup = attendance.find(
+          (a) => a.date_str === dateStr && a.student_id === form.student_id
+        );
+        if (dup) {
+          const { error } = await supabase.from('attendance').update(payload).eq('id', dup.id);
+          if (error) throw error;
+          showToast('Отметка обновлена', 'success');
+        } else {
+          const { error } = await supabase.from('attendance').insert([payload]);
+          if (error) throw error;
+          showToast('Отсутствие отмечено', 'success');
+        }
+      }
+      setShowModal(false);
+      resetForm();
+      await reload();
+    } catch (e) {
+      showToast('Ошибка: ' + (e.message || e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteRecord(id) {
+    if (!window.confirm('Удалить отметку об отсутствии?')) return;
+    try {
+      const { error } = await supabase.from('attendance').delete().eq('id', id);
+      if (error) throw error;
+      showToast('Отметка удалена', 'info');
+      await reload();
+    } catch (e) {
+      showToast('Ошибка: ' + (e.message || e), 'error');
+    }
+  }
+
+  const canEditRec = (rec) => isLeader || (currentStudent && rec.student_id === currentStudent.id);
+
+  const reasons = ['Болезнь', 'Семейные', 'Справка', 'Опоздание', 'Другое'];
+
+  return (
+    <div>
+      <div className="card p-4 mb-4">
+        <div className="text-sm font-semibold text-slate-700 mb-2">Выберите дату</div>
+        <div className="grid grid-cols-3 gap-2">
+          <select className={inputCls} value={day} onChange={(e) => setDay(Number(e.target.value))}>
+            {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+              <option key={d} value={d}>{d}</option>
+            ))}
+          </select>
+          <select className={inputCls} value={month} onChange={(e) => setMonth(Number(e.target.value))}>
+            {['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'].map((m, i) => (
+              <option key={i + 1} value={i + 1}>{m}</option>
+            ))}
+          </select>
+          <select className={inputCls} value={year} onChange={(e) => setYear(Number(e.target.value))}>
+            {Array.from({ length: 11 }, (_, i) => 2023 + i).map((y) => (
+              <option key={y} value={y}>{y}</option>
+            ))}
+          </select>
+        </div>
+        <div className="mt-2 text-xs text-slate-500">
+          {weekdayLabel}, {fmtRu(dateStr)}
+        </div>
+        <button onClick={openAdd} className="w-full mt-3 btn-primary rounded-lg py-2.5 font-medium">
+          + Отметить отсутствие
+        </button>
+      </div>
+
+      <div className="space-y-3">
+        {dayRecords.length === 0 ? (
+          <div className="card p-6 text-center text-sm text-slate-400">
+            В этот день отсутствующих нет 🎉
+          </div>
+        ) : (
+          dayRecords.map((rec) => {
+            const st = students.find((s) => s.id === rec.student_id);
+            const lessons = safeArray(rec.lessons);
+            return (
+              <div key={rec.id} className="card p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-800 truncate">
+                      {st ? st.name : 'Неизвестный студент'}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {lessons.length === 0 ? (
+                        <span className="text-xs bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full font-medium">Весь день</span>
+                      ) : (
+                        lessons.map((l) => (
+                          <span key={l} className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full font-medium">{l} пара</span>
+                        ))
+                      )}
+                    </div>
+                    {rec.reason && (
+                      <div className="text-xs text-slate-500 mt-1.5">Причина: {rec.reason}</div>
+                    )}
+                    {rec.comment && (
+                      <div className="text-xs text-slate-500 mt-0.5">Комментарий: {rec.comment}</div>
+                    )}
+                  </div>
+                </div>
+                {canEditRec(rec) && (
+                  <div className="grid grid-cols-2 gap-2 mt-3">
+                    <button onClick={() => openEdit(rec)} className="rounded-lg py-2 text-sm font-medium bg-slate-100 text-slate-700">
+                      Изменить
+                    </button>
+                    <button onClick={() => deleteRecord(rec.id)} className="rounded-lg py-2 text-sm font-medium bg-rose-50 text-rose-600">
+                      Удалить
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <Modal
+        open={showModal}
+        onClose={() => { setShowModal(false); resetForm(); }}
+        title={editingId ? 'Изменить отметку' : 'Отметить отсутствие'}
+      >
+        <Field label="Студент">
+          {isLeader ? (
+            <select
+              className={inputCls}
+              value={form.student_id}
+              onChange={(e) => setForm({ ...form, student_id: e.target.value })}
+            >
+              <option value="">— выберите —</option>
+              {sortedStudents.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          ) : (
+            <div className="rounded-lg border border-slate-200 px-3 py-2 text-slate-800 bg-slate-50">
+              {currentStudent ? currentStudent.name : '—'}
+            </div>
+          )}
+        </Field>
+
+        <Field label="Пары" hint="Можно выбрать несколько">
+          <div className="grid grid-cols-2 gap-2">
+            {[1, 2, 3, 4].map((n) => {
+              const active = form.lessons.includes(String(n));
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => toggleLesson(n)}
+                  className={`rounded-lg py-2.5 text-sm font-medium border ${
+                    active ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200'
+                  }`}
+                >
+                  {n} пара
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={toggleAllDay}
+            className={`w-full mt-2 rounded-lg py-2.5 text-sm font-semibold border ${
+              form.allDay ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-600 border-rose-200'
+            }`}
+          >
+            Весь день
+          </button>
+        </Field>
+
+        <Field label="Причина">
+          <div className="flex flex-wrap gap-2">
+            {reasons.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setForm({ ...form, reason: r })}
+                className={`rounded-full px-3 py-1.5 text-xs font-medium border ${
+                  form.reason === r ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200'
+                }`}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+        </Field>
+
+        <Field label="Комментарий" hint="Необязательно">
+          <textarea
+            className={inputCls + ' h-20'}
+            value={form.comment}
+            onChange={(e) => setForm({ ...form, comment: e.target.value })}
+            placeholder="Уточнение…"
+          />
+        </Field>
+
+        <div className="grid grid-cols-2 gap-2 mt-2">
+          <button
+            onClick={() => { setShowModal(false); resetForm(); }}
+            className="rounded-lg py-2.5 font-medium bg-slate-100 text-slate-700"
+          >Отмена</button>
+          <button onClick={saveRecord} disabled={busy} className="btn-primary rounded-lg py-2.5 font-medium disabled:opacity-50">
+            {busy ? 'Сохраняем…' : 'Сохранить'}
+          </button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+/* ============================ ТАБ: ДОМАШНЕЕ ЗАДАНИЕ ============================ */
+
+function HomeworkTab({ homework, currentStudent, weekDays, weekAnchor, weekParity, setWeekAnchor, reload, showToast }) {
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({ subject: '', description: '' });
+  const [file, setFile] = useState(null);
+  const [uploading, setUploading] = useState(false);
+
+  const openAdd = (dayIdx) => {
+    if (!currentStudent) {
+      showToast('Сначала представьтесь в группе', 'error');
+      return;
+    }
+    setEditing(null);
+    setForm({ subject: '', description: '' });
+    setFile(null);
+    setShowForm(true);
+  };
+
+  const openEdit = (hw) => {
+    setEditing(hw);
+    setForm({ subject: hw.subject || '', description: hw.description || '' });
+    setFile(null);
+    setShowForm(true);
+  };
+
+  async function uploadFile() {
+    if (!file) return null;
+    setUploading(true);
+    try {
+      const ext = file.name.includes('.') ? file.name.split('.').pop() : 'bin';
+      const path = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      const { error } = await supabase.storage.from('homework-files').upload(path, file, {
+        cacheControl: '3600',
+        upsert: false,
+      });
+      if (error) throw error;
+      const { data } = supabase.storage.from('homework-files').getPublicUrl(path);
+      return { url: data.publicUrl, name: file.name };
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function save() {
+    if (!form.subject.trim() && !form.description.trim()) {
+      showToast('Заполните предмет или описание', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      let fileInfo = editing ? { url: editing.file_url, name: editing.file_name } : { url: null, name: null };
+      if (file) {
+        const up = await uploadFile();
+        if (up) fileInfo = up;
+      }
+      const payload = {
+        date_str: toDateStr(weekAnchor),
+        subject: form.subject.trim(),
+        description: form.description.trim(),
+        file_url: fileInfo.url,
+        file_name: fileInfo.name,
+      };
+      if (editing) {
+        const { error } = await supabase.from('homework').update(payload).eq('id', editing.id);
+        if (error) throw error;
+        showToast('ДЗ обновлено', 'success');
+      } else {
+        const { error } = await supabase.from('homework').insert([payload]);
+        if (error) throw error;
+        showToast('ДЗ добавлено', 'success');
+      }
+      setShowForm(false);
+      setEditing(null);
+      setFile(null);
+      await reload();
+    } catch (e) {
+      showToast('Ошибка: ' + (e.message || e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(hw) {
+    if (!window.confirm('Удалить домашнее задание?')) return;
+    try {
+      const { error } = await supabase.from('homework').delete().eq('id', hw.id);
+      if (error) throw error;
+      showToast('ДЗ удалено', 'info');
+      await reload();
+    } catch (e) {
+      showToast('Ошибка: ' + (e.message || e), 'error');
+    }
+  }
+
+  const byWeek = useMemo(() => {
+    const map = {};
+    for (const hw of homework) {
+      const d = parseDateStr(hw.date_str);
+      if (!d) continue;
+      const wk = weekKeyOf(d);
+      if (!map[wk]) map[wk] = [];
+      map[wk].push(hw);
+    }
+    return map;
+  }, [homework]);
+
+  const currentKey = toDateStr(weekAnchor);
+
+  return (
+    <div>
+      <WeekNavigator weekAnchor={weekAnchor} weekParity={weekParity} setWeekAnchor={setWeekAnchor} />
+
+      <div className="space-y-3">
+        {weekDays.map((wd) => {
+          const items = (byWeek[currentKey] || []).filter((hw) => hw.date_str === wd.dateStr);
+          return (
+            <div key={wd.idx} className="card p-3">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-800">{wd.name}</span>
+                  <span className="text-xs text-slate-400">{fmtRu(wd.dateStr)}</span>
+                </div>
+                <button
+                  onClick={() => openAdd(wd.idx)}
+                  className="text-xs font-medium text-blue-700 bg-blue-50 rounded-lg px-2.5 py-1.5"
+                >
+                  + ДЗ
+                </button>
+              </div>
+              {items.length === 0 ? (
+                <div className="text-sm text-slate-400 py-1">Заданий нет</div>
+              ) : (
+                <div className="space-y-2">
+                  {items.map((hw) => (
+                    <div key={hw.id} className="rounded-lg bg-slate-50 p-3">
+                      <div className="text-sm font-medium text-slate-800">{hw.subject || 'Без предмета'}</div>
+                      {hw.description && (
+                        <div className="text-xs text-slate-600 mt-1 whitespace-pre-wrap">{hw.description}</div>
+                      )}
+                      {hw.file_url && (
+                        <a
+                          href={hw.file_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 mt-2 text-xs font-medium text-blue-700"
+                        >
+                          📎 {hw.file_name || 'Файл'}
+                        </a>
+                      )}
+                      <div className="flex gap-2 mt-2">
+                        <button onClick={() => openEdit(hw)} className="text-xs font-medium text-slate-600 bg-white rounded-lg px-2.5 py-1.5 border border-slate-200">
+                          Изменить
+                        </button>
+                        <button onClick={() => remove(hw)} className="text-xs font-medium text-rose-600 bg-white rounded-lg px-2.5 py-1.5 border border-rose-200">
+                          Удалить
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <Modal
+        open={showForm}
+        onClose={() => { setShowForm(false); setEditing(null); setFile(null); }}
+        title={editing ? 'Изменить ДЗ' : 'Добавить ДЗ'}
+      >
+        <Field label="Предмет">
+          <input
+            className={inputCls}
+            placeholder="Высшая математика"
+            value={form.subject}
+            onChange={(e) => setForm({ ...form, subject: e.target.value })}
+          />
+        </Field>
+        <Field label="Описание задания">
+          <textarea
+            className={inputCls + ' h-28'}
+            placeholder="Что нужно сделать…"
+            value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
+          />
+        </Field>
+        <Field label="Файл" hint="Необязательно, загружается в Supabase Storage">
+          <input
+            type="file"
+            className="w-full text-sm text-slate-600"
+            onChange={(e) => setFile(e.target.files && e.target.files[0] ? e.target.files[0] : null)}
+          />
+          {editing && editing.file_name && !file && (
+            <div className="text-xs text-slate-500 mt-1">Текущий: {editing.file_name}</div>
+          )}
+        </Field>
+        <div className="grid grid-cols-2 gap-2 mt-2">
+          <button
+            onClick={() => { setShowForm(false); setEditing(null); setFile(null); }}
+            className="rounded-lg py-2.5 font-medium bg-slate-100 text-slate-700"
+          >Отмена</button>
+          <button onClick={save} disabled={busy || uploading} className="btn-primary rounded-lg py-2.5 font-medium disabled:opacity-50">
+            {uploading ? 'Загрузка…' : busy ? 'Сохраняем…' : 'Сохранить'}
+          </button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+/* ============================ ТАБ: СПИСОК ГРУППЫ ============================ */
+
+function StudentsTab({ students, isLeader, currentStudent, reload, showToast }) {
+  const [showAdd, setShowAdd] = useState(false);
+  const [name, setName] = useState('');
+  const [contact, setContact] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const sorted = useMemo(
+    () => [...students].sort((a, b) => a.name.localeCompare(b.name, 'ru')),
+    [students]
+  );
+
+  function copyInvite() {
+    const url = window.location.origin + window.location.pathname + '?invite=1';
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(
+        () => showToast('Ссылка-приглашение скопирована', 'success'),
+        () => showToast('Не удалось скопировать. Ссылка: ' + url, 'error')
+      );
+    } else {
+      showToast('Ссылка: ' + url, 'info');
+    }
+  }
+
+  async function addStudent() {
+    if (name.trim().length < 3) {
+      showToast('Введите ФИО', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.from('students').insert([{
+        name: name.trim(),
+        role: 'student',
+        contact: contact.trim() || null,
+      }]);
+      if (error) throw error;
+      showToast('Студент добавлен', 'success');
+      setName('');
+      setContact('');
+      setShowAdd(false);
+      await reload();
+    } catch (e) {
+      showToast('Ошибка: ' + (e.message || e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeStudent(s) {
+    if (!window.confirm(`Удалить студента «${s.name}»?`)) return;
+    try {
+      const { error } = await supabase.from('students').delete().eq('id', s.id);
+      if (error) throw error;
+      showToast('Студент удалён', 'info');
+      await reload();
+    } catch (e) {
+      showToast('Ошибка: ' + (e.message || e), 'error');
+    }
+  }
+
+  return (
+    <div>
+      {isLeader && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
+          <button onClick={copyInvite} className="card py-3 text-sm font-medium text-blue-700 flex items-center justify-center gap-1.5">
+            🔗 Скопировать ссылку-приглашение
+          </button>
+          <button onClick={() => setShowAdd(true)} className="card py-3 text-sm font-medium text-slate-700 flex items-center justify-center gap-1.5">
+            + Добавить студента
+          </button>
+        </div>
+      )}
+
+      <div className="space-y-2">
+        {sorted.length === 0 ? (
+          <div className="card p-6 text-center text-sm text-slate-400">В группе пока никого нет</div>
+        ) : (
+          sorted.map((s) => (
+            <div key={s.id} className="card p-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-700 font-semibold flex items-center justify-center shrink-0">
+                  {s.name.trim().slice(0, 1).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-slate-800 truncate">
+                    {s.name}
+                    {s.role === 'leader' && (
+                      <span className="ml-2 text-[10px] bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full font-semibold align-middle">староста</span>
+                    )}
+                    {currentStudent && currentStudent.id === s.id && (
+                      <span className="ml-2 text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full font-semibold align-middle">это вы</span>
+                    )}
+                  </div>
+                  {s.contact && <div className="text-xs text-slate-500 truncate">{s.contact}</div>}
+                </div>
+              </div>
+              {isLeader && (
+                <button
+                  onClick={() => removeStudent(s)}
+                  className="text-slate-300 hover:text-rose-600 text-xl leading-none px-1 shrink-0"
+                  title="Удалить"
+                >×</button>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+
+      <Modal open={showAdd} onClose={() => setShowAdd(false)} title="Добавить студента">
+        <Field label="ФИО">
+          <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="Иванов Иван Иванович" />
+        </Field>
+        <Field label="Контакт" hint="Необязательно">
+          <input className={inputCls} value={contact} onChange={(e) => setContact(e.target.value)} placeholder="+7 900 000-00-00" />
+        </Field>
+        <div className="grid grid-cols-2 gap-2 mt-2">
+          <button onClick={() => setShowAdd(false)} className="rounded-lg py-2.5 font-medium bg-slate-100 text-slate-700">Отмена</button>
+          <button onClick={addStudent} disabled={busy} className="btn-primary rounded-lg py-2.5 font-medium disabled:opacity-50">
+            {busy ? 'Сохраняем…' : 'Добавить'}
+          </button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+/* ============================ ЗАПУСК ============================ */
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+</script>
+</body>
+</html>
