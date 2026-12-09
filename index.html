@@ -800,16 +800,17 @@ const { error } = await supabase.from('schedule').insert(cleanRows);
     }
     setBusy(true);
     try {
-      const { error } = await supabase.from('schedule').insert([{
-        day_idx: Number(addForm.day_idx),
-        time: addForm.time.trim(),
-        subject: addForm.subject.trim(),
-        room: addForm.room.trim(),
-        parity: 'both',
-      }]);
+     const { error } = await supabase.from('schedule').insert([{
+  day_idx: Number(addForm.day_idx),
+  time: addForm.time.trim(),
+  subject: addForm.subject.trim(),
+  room: addForm.room.trim(),
+  teacher: addForm.teacher.trim(),
+  parity: 'both',
+}]);
       if (error) throw error;
       showToast('Пара добавлена', 'success');
-      setAddForm({ day_idx: 0, time: '', subject: '', room: '' });
+     setAddForm({ day_idx: 0, time: '', subject: '', room: '', teacher: '' });
       setShowAdd(false);
       await reload();
     } catch (e) {
