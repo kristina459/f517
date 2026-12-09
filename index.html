@@ -736,7 +736,7 @@ function WeekNavigator({ weekAnchor, weekParity, setWeekAnchor }) {
 function ScheduleTab({ schedule, isLeader, weekDays, weekAnchor, weekParity, setWeekAnchor, reload, showToast }) {
   const [showImport, setShowImport] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
-  const [addForm, setAddForm] = useState({ day_idx: 0, time: '', subject: '', room: '' });
+ const [addForm, setAddForm] = useState({ day_idx: 0, time: '', subject: '', room: '', teacher: '' });
   const [busy, setBusy] = useState(false);
 
   const [importParity, setImportParity] = useState('both');
